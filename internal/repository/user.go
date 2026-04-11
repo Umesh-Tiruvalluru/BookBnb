@@ -33,7 +33,6 @@ func (repo *Repository) RegisterUser(user *models.RegisterUser) (uuid.UUID, erro
 		VALUES ($1, $2, $3, $4)
 		RETURNING id;
 	`
-	//TODO Separate each users
 	if user.FirstName == "" || user.LastName == "" || user.Email == "" || user.PasswordHash == "" {
 		return uuid.Nil, errors.New("all fields are required (first Name, last Name, email, password)")
 	}
@@ -42,13 +41,9 @@ func (repo *Repository) RegisterUser(user *models.RegisterUser) (uuid.UUID, erro
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	exisitingUser, err := repo.GetUserByEmail(user.Email)
+	_, err := repo.GetUserByEmail(user.Email)
 	if err == nil {
-		return uuid.Nil, err
-	}
-
-	if exisitingUser.Email != "" {
-		return uuid.Nil, errors.New("user already exists")
+		return uuid.Nil, errors.New("user with this email already exists")
 	}
 
 	err = repo.db.QueryRowContext(ctx, query, user.FirstName, user.LastName, user.Email, user.PasswordHash).Scan(&id)
@@ -89,4 +84,14 @@ func (repo *Repository) UserDetails(id uuid.UUID) (models.UserDetails, error) {
 	}
 
 	return user, nil
+}
+
+func (repo *Repository) GetUserEmailByID(userID uuid.UUID) (email, firstName string, err error) {
+	query := `SELECT email, first_name FROM users WHERE id = $1;`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	err = repo.db.QueryRowContext(ctx, query, userID).Scan(&email, &firstName)
+	return
 }

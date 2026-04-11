@@ -1,277 +1,175 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { bookingsApi, type Booking } from "@/lib/api-client";
-import { useAuth } from "@/lib/auth-context";
-import { Calendar, MapPin, DollarSign, XCircle, Loader2 } from "lucide-react";
 import Link from "next/link";
+import { bookingsApi, type Booking } from "@/lib/api-client";
+import { Calendar, MapPin, DollarSign, XCircle, Eye } from "lucide-react";
+import { ProtectedRoute } from "@/components/auth/protected-route";
+import { toast } from "sonner";
+
+function getStatusStyle(status: string) {
+  switch (status) {
+    case "booked": return "bg-[#25be5f]/10 text-[#25be5f] border-[#25be5f]/20";
+    case "pending": return "bg-yellow-50 text-yellow-700 border-yellow-200";
+    case "cancelled": return "bg-[#dc2626]/5 text-[#dc2626] border-[#dc2626]/20";
+    default: return "bg-[#ebebeb] text-[#060606]/60 border-[#060606]/10";
+  }
+}
+
+function formatDate(dateString: string) {
+  return new Date(dateString).toLocaleDateString("en-US", {
+    month: "short", day: "numeric", year: "numeric",
+  });
+}
 
 export default function BookingsPage() {
-  const router = useRouter();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
-  const [showCancelDialog, setShowCancelDialog] = useState(false);
-  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push("/login");
-      return;
-    }
-
-    if (isAuthenticated) {
-      loadBookings();
-    }
-  }, [isAuthenticated, authLoading]);
+  useEffect(() => { loadBookings(); }, []);
 
   const loadBookings = async () => {
     try {
       const response = await bookingsApi.getAll();
       setBookings(response.data || []);
-    } catch (error) {
-      console.error("Failed to load bookings:", error);
+    } catch {
     } finally {
       setIsLoading(false);
     }
   };
 
-  const openCancelDialog = (bookingId: string) => {
-    setSelectedBookingId(bookingId);
-    setShowCancelDialog(true);
-    setCancelError(null);
-  };
-
-  const closeCancelDialog = () => {
-    setShowCancelDialog(false);
-    setSelectedBookingId(null);
-    setCancelError(null);
-  };
+  const openModal = (id: string) => { setSelectedId(id); setShowModal(true); setCancelError(null); };
+  const closeModal = () => { setShowModal(false); setSelectedId(null); setCancelError(null); };
 
   const confirmCancel = async () => {
-    if (!selectedBookingId) return;
-
-    setCancelingId(selectedBookingId);
+    if (!selectedId) return;
+    setCancelingId(selectedId);
     setCancelError(null);
-    
     try {
-      await bookingsApi.cancel(selectedBookingId);
+      await bookingsApi.cancel(selectedId);
       await loadBookings();
-      closeCancelDialog();
-    } catch (error) {
-      console.error("Failed to cancel booking:", error);
+      closeModal();
+      toast.success("Booking cancelled. Refund is being processed.");
+    } catch {
       setCancelError("Failed to cancel booking. Please try again.");
+      toast.error("Failed to cancel booking");
     } finally {
       setCancelingId(null);
     }
   };
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  };
-
-  const getStatusColor = (status: string) => {
-    if (status === "cancelled") {
-      return "bg-red-100 text-red-800 border-red-200";
-    }
-    return "bg-green-100 text-green-800 border-green-200";
-  };
-
-  if (authLoading || isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/20">
-        <div className="text-center space-y-4">
-          <Loader2 className="h-12 w-12 animate-spin text-primary mx-auto" />
-          <p className="text-muted-foreground">Loading your bookings...</p>
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeModal(); };
+    if (showModal) document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [showModal]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-background to-muted/20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
-          <h1 className="font-heading text-3xl md:text-4xl font-bold mb-2">
-            My Bookings
-          </h1>
-          <p className="text-muted-foreground">
-            Manage and view all your upcoming and past reservations
-          </p>
+    <ProtectedRoute>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="mb-10">
+          <p className="section-label mb-3">My Bookings</p>
+          <h1 className="font-heading text-4xl font-bold">Your Reservations</h1>
         </div>
 
-        {bookings.length === 0 ? (
-          <Card className="shadow-md">
-            <CardContent className="pt-12 pb-12 text-center">
-              <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-muted mb-4">
-                <Calendar className="h-8 w-8 text-muted-foreground" />
+        {isLoading ? (
+          <div className="space-y-6">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="animate-pulse border-b border-[#060606]/10 pb-6">
+                <div className="flex justify-between">
+                  <div className="space-y-2">
+                    <div className="h-5 w-48 bg-[#ebebeb]" />
+                    <div className="h-4 w-32 bg-[#ebebeb]" />
+                  </div>
+                  <div className="h-6 w-20 bg-[#ebebeb]" />
+                </div>
               </div>
-              <h3 className="text-xl font-semibold mb-2">No bookings yet</h3>
-              <p className="text-muted-foreground mb-6 max-w-md mx-auto">
-                Start exploring our collection of unique properties and book your perfect stay.
-              </p>
-              <Link href="/properties">
-                <Button size="lg" className="gap-2">
-                  Browse Properties
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
+            ))}
+          </div>
+        ) : bookings.length === 0 ? (
+          <div className="text-center py-20">
+            <Calendar className="h-12 w-12 text-[#060606]/20 mx-auto mb-4" />
+            <h3 className="font-heading text-xl font-semibold mb-2">No bookings yet</h3>
+            <p className="text-[#060606]/40 mb-6">Start exploring our collection of unique properties.</p>
+            <Link href="/properties"><button className="btn-filled">Browse Properties</button></Link>
+          </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-0">
             {bookings.map((booking) => (
-              <Card key={booking.id} className="hover:shadow-lg transition-shadow">
-                <CardHeader>
-                  <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <CardTitle className="text-xl">
-                          Booking #{booking.id?.slice(0, 8) || booking.id || "N/A"}
-                        </CardTitle>
-                      </div>
-                      <CardDescription className="flex items-center gap-2 text-sm">
-                        <MapPin className="h-4 w-4" />
-                        Property ID: {booking.property_id?.slice(0, 8) || "N/A"}
-                      </CardDescription>
+              <div key={booking.id} className="border-b border-[#060606]/10 py-6 first:pt-0">
+                <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                  <div className="space-y-1 flex-1">
+                    <div className="flex items-center gap-3">
+                      <h3 className="font-heading text-lg font-semibold">
+                        {booking.Property?.title || "Untitled Property"}
+                      </h3>
+                      <span className={`px-2 py-0.5 text-xs font-medium border ${getStatusStyle(booking.status)}`}>
+                        {booking.status.charAt(0).toUpperCase() + booking.status.slice(1)}
+                      </span>
                     </div>
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-semibold border ${getStatusColor(
-                        booking.status
-                      )}`}
-                    >
-                      {booking.status.charAt(0).toUpperCase() + booking.status.slice(1)}
-                    </span>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                        <Calendar className="h-5 w-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">
-                          Check-in
-                        </p>
-                        <p className="font-semibold">{formatDate(booking.start_date)}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                        <Calendar className="h-5 w-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">
-                          Check-out
-                        </p>
-                        <p className="font-semibold">{formatDate(booking.end_date)}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                        <DollarSign className="h-5 w-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground uppercase tracking-wide">
-                          Total Price
-                        </p>
-                        <p className="text-2xl font-bold text-primary">
-                          ${booking.total_price}
-                        </p>
-                      </div>
+                    <p className="text-sm text-[#060606]/50 flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5" />
+                      {booking.Property?.location || "Unknown"}
+                    </p>
+                    <div className="flex items-center gap-6 mt-2 text-sm text-[#060606]/60">
+                      <span className="flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5" /> {formatDate(booking.start_date)} — {formatDate(booking.end_date)}
+                      </span>
+                      <span className="flex items-center gap-1 font-medium text-[#060606]">
+                        <DollarSign className="h-3.5 w-3.5" /> {booking.total_price}
+                      </span>
                     </div>
                   </div>
-
-                  <div className="flex items-center justify-between pt-4 border-t">
-                    <div className="text-xs text-muted-foreground">
-                      Booking ID: {booking.id?.slice(0, 8) || "N/A"}...
-                    </div>
+                  <div className="flex items-center gap-3">
+                    <Link href={`/bookings/${booking.id}`}>
+                      <button className="btn-outlined !py-2 !px-4 !text-[0.65rem] flex items-center gap-1.5">
+                        <Eye className="h-3.5 w-3.5" /> Details
+                      </button>
+                    </Link>
                     {booking.status === "booked" && (
-                      <Button
-                        variant="destructive"
-                        onClick={() => openCancelDialog(booking.id)}
+                      <button
+                        className="btn-danger !py-2 !px-4 !text-[0.65rem] flex items-center gap-1.5"
+                        onClick={() => openModal(booking.id)}
                         disabled={cancelingId === booking.id}
-                        className="gap-2"
                       >
-                        <XCircle className="h-4 w-4" />
-                        Cancel Booking
-                      </Button>
+                        <XCircle className="h-3.5 w-3.5" /> Cancel
+                      </button>
                     )}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             ))}
           </div>
         )}
       </div>
-
-      <Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog} >
-        <DialogContent className="bg-white">
-          <DialogHeader>
-            <DialogTitle>Cancel Booking?</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to cancel this booking? This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-
-          {cancelError && (
-            <div className="bg-destructive/10 text-destructive p-3 rounded-lg text-sm border border-destructive/20">
-              {cancelError}
+      {showModal && (
+        <>
+          <div className="fixed inset-0 bg-black/50 z-50" onClick={closeModal} />
+          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white p-8 z-50 max-w-md w-full mx-4" role="dialog" aria-modal="true">
+            <h3 className="font-heading text-xl font-bold mb-2">Cancel Booking?</h3>
+            <p className="text-sm text-[#060606]/50 mb-6">
+              This will process a full refund via Stripe. This action cannot be undone.
+            </p>
+            {cancelError && (
+              <div className="bg-[#dc2626]/5 text-[#dc2626] px-4 py-3 text-sm border-l-2 border-[#dc2626] mb-4">
+                {cancelError}
+              </div>
+            )}
+            <div className="flex gap-3 justify-end">
+              <button className="btn-outlined" onClick={closeModal} disabled={!!cancelingId}>
+                Keep Booking
+              </button>
+              <button className="btn-danger" onClick={confirmCancel} disabled={!!cancelingId}>
+                {cancelingId ? "Canceling..." : "Yes, Cancel & Refund"}
+              </button>
             </div>
-          )}
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={closeCancelDialog}
-              disabled={!!cancelingId}
-            >
-              Keep Booking
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={confirmCancel}
-              disabled={!!cancelingId}
-              className="gap-2"
-            >
-              {cancelingId ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Canceling...
-                </>
-              ) : (
-                <>
-                  <XCircle className="h-4 w-4" />
-                  Yes, Cancel Booking
-                </>
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+          </div>
+        </>
+      )}
+    </ProtectedRoute>
   );
 }

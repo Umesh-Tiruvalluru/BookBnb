@@ -15,7 +15,8 @@ func (repo *Repository) GetBookings(userID uuid.UUID) ([]models.Booking, error) 
 		SELECT b.id, b.start_date, b.end_date, p.title, p.location, b.total_price, b.status
 		FROM bookings b
 		LEFT JOIN properties p ON b.property_id = p.id
-		WHERE b.user_id = $1;
+		WHERE b.user_id = $1
+		ORDER BY b.created_at DESC;
 	`
 
 	var bookings []models.Booking
@@ -55,7 +56,7 @@ func (repo *Repository) GetBookings(userID uuid.UUID) ([]models.Booking, error) 
 
 }
 
-func (repo *Repository) CreateBooking(userId uuid.UUID, propertyID uuid.UUID, startDate time.Time, endDate time.Time, totalPrice int) (uuid.UUID, error) {
+func (repo *Repository) CreateBooking(userId uuid.UUID, propertyID uuid.UUID, startDate time.Time, endDate time.Time, totalPrice float64) (uuid.UUID, error) {
 	query := `
 		INSERT INTO bookings (user_id, property_id, start_date, end_date, total_price)
 		VALUES ($1, $2, $3, $4, $5)
@@ -76,13 +77,7 @@ func (repo *Repository) CreateBooking(userId uuid.UUID, propertyID uuid.UUID, st
 }
 
 func (repo *Repository) GetBookingByID(id uuid.UUID) (models.GetBooking, error) {
-	query := `
-		SELECT b.id, b.start_date, b.end_date, b.total_price, b.status, p.title, p.location, u.first_name, u.last_name
-		FROM bookings b
-		LEFT JOIN properties p ON b.property_id = p.id
-		LEFT JOIN users u ON b.user_id = u.id
-		WHERE b.id = $1;
-	`
+	query := baseBookingQuery + ` WHERE b.id = $1;`
 
 	var booking models.GetBooking
 
@@ -108,6 +103,78 @@ func (repo *Repository) GetBookingByID(id uuid.UUID) (models.GetBooking, error) 
 	return booking, nil
 }
 
+func (repo *Repository) GetBookingByIDForUser(id, userID uuid.UUID) (models.GetBooking, error) {
+	query := baseBookingQuery + ` WHERE b.id = $1 AND b.user_id = $2;`
+
+	var booking models.GetBooking
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	err := repo.db.QueryRowContext(ctx, query, id, userID).Scan(
+		&booking.ID,
+		&booking.StartDate,
+		&booking.EndDate,
+		&booking.TotalPrice,
+		&booking.Status,
+		&booking.Property.Title,
+		&booking.Property.Location,
+		&booking.FirstName,
+		&booking.LastName,
+	)
+	if err != nil {
+		return booking, err
+	}
+
+	return booking, nil
+}
+
+func (repo *Repository) GetBookingByStripeSessionID(stripeSessionID string) (models.GetBooking, error) {
+	query := baseBookingQuery + ` WHERE b.stripe_checkout_session_id = $1;`
+
+	var booking models.GetBooking
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	err := repo.db.QueryRowContext(ctx, query, stripeSessionID).Scan(
+		&booking.ID,
+		&booking.StartDate,
+		&booking.EndDate,
+		&booking.TotalPrice,
+		&booking.Status,
+		&booking.Property.Title,
+		&booking.Property.Location,
+		&booking.FirstName,
+		&booking.LastName,
+	)
+	if err != nil {
+		return booking, err
+	}
+
+	return booking, nil
+}
+
+func (repo *Repository) CheckAvailability(propertyID uuid.UUID, startDate, endDate time.Time) (bool, error) {
+	query := `
+		SELECT COUNT(*) FROM bookings
+		WHERE property_id = $1
+		AND status IN ('booked', 'pending')
+		AND daterange(start_date, end_date, '[)') && daterange($2, $3, '[)');
+	`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var count int
+	err := repo.db.QueryRowContext(ctx, query, propertyID, startDate, endDate).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+
+	return count == 0, nil
+}
+
 func (repo *Repository) CancelBooking(id uuid.UUID, userID uuid.UUID) (string, error) {
 	query := `
         UPDATE bookings
@@ -130,3 +197,10 @@ func (repo *Repository) CancelBooking(id uuid.UUID, userID uuid.UUID) (string, e
 
 	return status, nil
 }
+
+const baseBookingQuery = `
+	SELECT b.id, b.start_date, b.end_date, b.total_price, b.status, p.title, p.location, u.first_name, u.last_name
+	FROM bookings b
+	LEFT JOIN properties p ON b.property_id = p.id
+	LEFT JOIN users u ON b.user_id = u.id
+`

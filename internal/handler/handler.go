@@ -5,25 +5,22 @@ import (
 	"net/http"
 
 	"github.com/Umesh-Tiruvalluru/BookBnb/internal/config"
+	"github.com/Umesh-Tiruvalluru/BookBnb/internal/contextkey"
 	"github.com/Umesh-Tiruvalluru/BookBnb/internal/helper"
-	"github.com/Umesh-Tiruvalluru/BookBnb/internal/repository"
+	"github.com/Umesh-Tiruvalluru/BookBnb/internal/service"
 )
 
 type envelope map[string]any
 
-// type contextKey string
-
-// const userIDKey contextKey = "user_id"
-
 type Handler struct {
-	cfg  *config.Config
-	repo *repository.Repository
+	cfg *config.Config
+	svc *service.Service
 }
 
-func NewHandler(cfg *config.Config, repo *repository.Repository) *Handler {
+func NewHandler(cfg *config.Config, svc *service.Service) *Handler {
 	return &Handler{
-		cfg:  cfg,
-		repo: repo,
+		cfg: cfg,
+		svc: svc,
 	}
 }
 
@@ -42,7 +39,7 @@ func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Testing(w http.ResponseWriter, r *http.Request) {
-	userVal := r.Context().Value("userID")
+	userVal := r.Context().Value(contextkey.UserID)
 	if userVal == nil {
 		http.Error(w, "user not found in context", http.StatusUnauthorized)
 		return

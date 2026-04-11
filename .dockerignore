@@ -1,4 +1,11 @@
 bin
 frontend
 .git
+.env
+.env.*
+!.env.example
 docker-compose.yml
+*.md
+LICENSE
+.github
+.claude

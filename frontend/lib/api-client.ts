@@ -1,13 +1,8 @@
-// apiClient.ts
 import axios from "axios";
 
-// Base URL
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
 
-console.log(API_BASE_URL);
-
-// ---------- Interfaces ----------
 export interface AuthResponse {
   token: string;
   user: {
@@ -22,25 +17,28 @@ export interface AuthResponse {
 export interface Property {
   id: string;
   title: string;
-  description: string;
   location: string;
   price_per_night: number;
   max_guests: number;
   created_at: string;
-  updated_at: string;
   thumbnail_url: {
     String: string;
     Valid: boolean;
   };
-  user_id: string;
+  average_rating: number;
+  total_reviews: number;
 }
 
 export interface PropertyImage {
-  id: string;
-  property_id: string;
+  image_id: string;
   image_url: string;
-  caption?: string;
+  caption: string;
   display_order: number;
+}
+
+export interface Amenity {
+  amenity_id: string;
+  name: string;
 }
 
 export interface PropertyDetail {
@@ -58,27 +56,69 @@ export interface PropertyDetail {
 
 export interface Booking {
   id: string;
-  property_id: string;
-  user_id: string;
+  Property: {
+    title: string;
+    location: string;
+  };
   start_date: string;
   end_date: string;
   total_price: number;
-  status: "booked" | "cancelled";
+  status: "pending" | "booked" | "cancelled";
+}
+
+export interface BookingDetail {
+  id: string;
+  Property: {
+    title: string;
+    location: string;
+  };
+  first_name: string;
+  last_name: string;
+  start_date: string;
+  end_date: string;
+  total_price: number;
+  status: "pending" | "booked" | "cancelled";
+}
+
+export interface CreateBookingResponse {
+  booking_id: string;
+  checkout_url: string;
+}
+
+export interface Review {
+  id: string;
+  booking_id: string;
+  property_id: string;
+  user_id: string;
+  rating: number;
+  comment: string;
   created_at: string;
+  updated_at: string;
+  first_name?: string;
+  last_name?: string;
 }
 
-export interface Amenity {
-  amenity_id: string;
-  name: string;
+export interface PropertyRatingSummary {
+  average_rating: number;
+  total_reviews: number;
 }
 
-// ---------- Axios Instance ----------
+export interface PropertyReviewsResponse {
+  reviews: Review[];
+  summary: PropertyRatingSummary;
+}
+
+export interface ImageUploadResponse {
+  image_id: string;
+  image_url: string;
+  cloudinary_public_id: string;
+}
+
 export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: { "Content-Type": "application/json" },
 });
 
-// Token handler
 export const setAuthToken = (token: string | null) => {
   if (token) {
     api.defaults.headers.common["Authorization"] = `Bearer ${token}`;
@@ -89,26 +129,31 @@ export const setAuthToken = (token: string | null) => {
 
 export const clearToken = () => {
   delete api.defaults.headers.common["Authorization"];
-  // Optional: clear from storage if you use localStorage
   if (typeof window !== "undefined") {
-    localStorage.removeItem("token");
+    localStorage.removeItem("auth_token");
   }
 };
 
-// Error interceptor
 api.interceptors.response.use(
   (res) => res,
   (error) => {
+    if (error.response?.status === 401) {
+      const isAuthEndpoint = error.config?.url?.startsWith("/auth/");
+      clearToken();
+      if (typeof window !== "undefined" && !isAuthEndpoint && window.location.pathname !== "/login") {
+        window.location.href = "/login";
+      }
+    }
     const msg =
       error.response?.data?.error?.message ||
       error.response?.data?.message ||
+      error.response?.data ||
       error.message ||
       "Unexpected API error";
-    return Promise.reject(new Error(msg));
+    return Promise.reject(new Error(typeof msg === "string" ? msg : JSON.stringify(msg)));
   },
 );
 
-// ---------- Auth API ----------
 export const authApi = {
   register: (
     email: string,
@@ -129,7 +174,6 @@ export const authApi = {
   getMe: () => api.get<{ user: AuthResponse["user"] }>("/auth/me"),
 };
 
-// ---------- Properties API ----------
 export const propertiesApi = {
   getAll: () => api.get<Property[]>("/properties"),
 
@@ -172,27 +216,52 @@ export const propertiesApi = {
       images,
     }),
 
-  deleteImage: (imageId: string, id: string) =>
-    api.delete<void>(`/properties/${id}/images/${imageId}`),
+  uploadImage: (propertyId: string, file: File, caption?: string, displayOrder?: number) => {
+    const formData = new FormData();
+    formData.append("image", file);
+    if (caption) formData.append("caption", caption);
+    if (displayOrder !== undefined) formData.append("display_order", String(displayOrder));
+    return api.post<ImageUploadResponse>(`/properties/${propertyId}/images/upload`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+
+  deleteImage: (propertyId: string, imageId: string) =>
+    api.delete<void>(`/properties/${propertyId}/images/${imageId}`),
 };
 
-// ---------- Bookings API ----------
 export const bookingsApi = {
   getAll: () => api.get<Booking[]>("/bookings"),
 
-  getById: (id: string) => api.get<Booking>(`/bookings/${id}`),
+  getById: (id: string) => api.get<BookingDetail>(`/bookings/${id}`),
 
   create: (data: {
     property_id: string;
     start_date: string;
     end_date: string;
-    total_price: number;
-  }) => api.post<Booking>("/bookings", data),
+  }) => api.post<CreateBookingResponse>("/bookings", data),
 
-  cancel: (id: string) => api.patch<Booking>(`/bookings/${id}`),
+  cancel: (id: string) => api.patch<{ status: string }>(`/bookings/${id}`),
 };
 
-// ---------- Amenities API ----------
+export const reviewsApi = {
+  getPropertyReviews: (propertyId: string) =>
+    api.get<PropertyReviewsResponse>(`/properties/${propertyId}/reviews`),
+
+  create: (data: {
+    booking_id: string;
+    rating: number;
+    comment: string;
+  }) => api.post<{ id: string; message: string }>("/reviews", data),
+
+  update: (id: string, data: {
+    rating?: number;
+    comment?: string;
+  }) => api.put<{ message: string }>(`/reviews/${id}`, data),
+
+  delete: (id: string) => api.delete<{ message: string }>(`/reviews/${id}`),
+};
+
 export const amenitiesApi = {
   getAll: () => api.get<Amenity[]>("/amenities"),
 

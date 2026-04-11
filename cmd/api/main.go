@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -22,17 +24,16 @@ var (
 )
 
 func main() {
-	cfg.Logger = logger.NewAppLogger(cfg.Env)
-
 	if os.Getenv("DOCKER_ENV") == "" {
-		err := godotenv.Load()
-		if err != nil {
-			cfg.Logger.Fatal("Failed to load environmental variables", "error", err)
+		if err := godotenv.Load(); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to load .env: %v\n", err)
+			os.Exit(1)
 		}
 	}
 
 	cfg.Port = os.Getenv("PORT")
 	cfg.Env = os.Getenv("ENV")
+	cfg.Logger = logger.NewAppLogger(cfg.Env)
 	cfg.JwtSecret = os.Getenv("JWT_SECRET")
 	dbHost := os.Getenv("DB_HOST")
 	cfg.DB.Dsn = os.Getenv("DSN")
@@ -59,6 +60,18 @@ func main() {
 	}
 	cfg.DB.MaxOpenConns = maxOpenConns
 
+	cfg.Email.ResendAPIKey = os.Getenv("RESEND_API_KEY")
+	cfg.Email.FromAddress = os.Getenv("EMAIL_FROM_ADDRESS")
+
+	cfg.Cloudinary.CloudName = os.Getenv("CLOUDINARY_CLOUD_NAME")
+	cfg.Cloudinary.APIKey = os.Getenv("CLOUDINARY_API_KEY")
+	cfg.Cloudinary.APISecret = os.Getenv("CLOUDINARY_API_SECRET")
+
+	cfg.Stripe.SecretKey = os.Getenv("STRIPE_SECRET_KEY")
+	cfg.Stripe.WebhookSecret = os.Getenv("STRIPE_WEBHOOK_SECRET")
+	cfg.Stripe.SuccessURL = os.Getenv("STRIPE_SUCCESS_URL")
+	cfg.Stripe.CancelURL = os.Getenv("STRIPE_CANCEL_URL")
+
 	db, err = ConnectDB()
 	if err != nil {
 		cfg.Logger.Fatal("Failed to connect to database", "error", err)
@@ -66,10 +79,14 @@ func main() {
 
 	defer db.Close()
 
+	svc, handler := routes()
+
 	srv := http.Server{
 		Addr:    ":" + cfg.Port,
-		Handler: routes(),
+		Handler: handler,
 	}
+
+	svc.Payment.StartCleanupWorker(10*time.Minute, 30*time.Minute)
 
 	cfg.Logger.Info("Application starting...",
 		"env", cfg.Env,
@@ -77,9 +94,28 @@ func main() {
 		"version", "1.0.0",
 	)
 
-	if err := srv.ListenAndServe(); err != nil {
-		cfg.Logger.Fatal("Server failed to start", "error", err)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			cfg.Logger.Fatal("Server failed to start", "error", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	cfg.Logger.Info("Shutting down server...")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	svc.Email.Stop()
+
+	if err := srv.Shutdown(ctx); err != nil {
+		cfg.Logger.Fatal("Server forced to shutdown", "error", err)
 	}
+
+	cfg.Logger.Info("Server stopped")
 }
 
 func ConnectDB() (*sql.DB, error) {

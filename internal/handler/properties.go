@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/Umesh-Tiruvalluru/BookBnb/internal/helper"
 	"github.com/Umesh-Tiruvalluru/BookBnb/internal/models"
@@ -13,206 +11,93 @@ import (
 )
 
 func (h *Handler) GetAllProperties(w http.ResponseWriter, r *http.Request) {
-	properties, err := h.repo.GetAllProperties()
+	properties, err := h.svc.Property.GetAll()
 	if err != nil {
 		h.cfg.Logger.Error("Unable to get all properties", "Error", err)
-		http.Error(w, fmt.Sprintf("Error:%v", err), http.StatusConflict)
+		http.Error(w, "failed to fetch properties", http.StatusInternalServerError)
 		return
 	}
 
-	if err := helper.WriteJSON(w, properties, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
+	helper.WriteJSON(w, properties, http.StatusOK)
 }
 
 func (h *Handler) GetPropertyByID(w http.ResponseWriter, r *http.Request) {
-	id := uuid.MustParse(r.PathValue("id"))
-
-	property, err := h.repo.GetPropertyByID(id)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		h.cfg.Logger.Error("Unable to get a property", "Error", err)
-		http.Error(w, fmt.Sprintf("Error:%v", err), http.StatusConflict)
+		http.Error(w, "invalid property id format", http.StatusBadRequest)
 		return
 	}
 
-	if err := helper.WriteJSON(w, property, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
+	property, err := h.svc.Property.GetByID(id)
+	if err != nil {
+		h.cfg.Logger.Error("Unable to get property", "Error", err)
+		http.Error(w, "property not found", http.StatusNotFound)
+		return
 	}
+
+	helper.WriteJSON(w, property, http.StatusOK)
 }
 
 func (h *Handler) PostProperty(w http.ResponseWriter, r *http.Request) {
-	userVal := r.Context().Value("userID")
-	roleVal := r.Context().Value("role")
-
-	if userVal == nil && roleVal == nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", "User and role are not in the context")
-		http.Error(w, "User and role are not in the context", http.StatusUnauthorized)
-		return
-	}
-
-	userID, ok := userVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid type", "Error", "Invalid user id type")
-		http.Error(w, "Invalid user id type in context", http.StatusInternalServerError)
-		return
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid type", "Error", "Invalid role type")
-		http.Error(w, "invalid role type in context", http.StatusInternalServerError)
-		return
-	}
-
-	if role != "admin" {
-		h.cfg.Logger.Error("Forbidden", "Error", "The authenticated user lacks the necessary permission")
-		http.Error(w, "User do not have necessary permissions", http.StatusForbidden)
+	userID, err := userIDFromContext(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
 
 	var property models.PostProperty
-
 	if err := json.NewDecoder(r.Body).Decode(&property); err != nil {
-		h.cfg.Logger.Error("Invalid JSON body", "Error", err)
 		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
 		return
 	}
 
-	property.UserID = uuid.MustParse(userID)
+	property.UserID = userID
 
-	id, err := h.repo.PostProperty(property)
+	id, err := h.svc.Property.Create(property)
 	if err != nil {
-		h.cfg.Logger.Error("Unable to post a property", "Error", err)
-		http.Error(w, fmt.Sprintf("Error:%v", err), http.StatusConflict)
+		h.cfg.Logger.Error("Unable to create property", "Error", err)
+		http.Error(w, "failed to create property", http.StatusConflict)
 		return
 	}
 
-	message := map[string]any{
-		"id":      id,
-		"message": "Successfully created a property",
-	}
-
-	if err := helper.WriteJSON(w, message, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
+	helper.WriteJSON(w, envelope{"id": id, "message": "Successfully created a property"}, http.StatusCreated)
 }
 
 func (h *Handler) UpdateProperty(w http.ResponseWriter, r *http.Request) {
-	roleVal := r.Context().Value("role")
-	userVal := r.Context().Value("userID")
-
-	if userVal == nil && roleVal == nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", "User and role are not in the context")
-		http.Error(w, "User and role are not in the context", http.StatusUnauthorized)
-		return
-	}
-
-	userID, ok := userVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid type", "Error", "Invalid user id type")
-		http.Error(w, "Invalid user id type in context", http.StatusInternalServerError)
-		return
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid type", "Error", "Invalid role type")
-		http.Error(w, "invalid role type in context", http.StatusInternalServerError)
-		return
-	}
-
-	if role != "admin" {
-		h.cfg.Logger.Error("Forbidden", "Error", "The authenticated user lacks the necessary permission")
-		http.Error(w, "User do not have necessary permissions", http.StatusForbidden)
-		return
-	}
-
 	var property models.Property
-
 	if err := json.NewDecoder(r.Body).Decode(&property); err != nil {
-		h.cfg.Logger.Error("Invalid JSON body", "Error", err)
 		http.Error(w, "Invalid JSON body", http.StatusBadRequest)
 		return
 	}
 
-	err := h.repo.UpdateProperty(property)
-	if err != nil {
-		h.cfg.Logger.Error("Unable to update a property", "Error", err)
-		http.Error(w, fmt.Sprintf("Error:%v", err), http.StatusConflict)
+	if err := h.svc.Property.Update(property); err != nil {
+		h.cfg.Logger.Error("Unable to update property", "Error", err)
+		http.Error(w, "failed to update property", http.StatusConflict)
 		return
 	}
 
-	message := map[string]any{
-		"message": "Updated successfully",
-		"userID":  userID,
-	}
-
-	if err := helper.WriteJSON(w, message, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
-
+	helper.WriteJSON(w, envelope{"message": "Updated successfully"}, http.StatusOK)
 }
 
 func (h *Handler) DeleteProperty(w http.ResponseWriter, r *http.Request) {
-	roleVal := r.Context().Value("role")
-	id := uuid.MustParse(r.PathValue("id"))
-
-	role, ok := roleVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid type", "Error", "Invalid role type")
-		http.Error(w, "invalid role type in context", http.StatusInternalServerError)
-		return
-	}
-
-	if role != "admin" {
-		h.cfg.Logger.Error("Forbidden", "Error", "The authenticated user lacks the necessary permission")
-		http.Error(w, "User do not have necessary permissions", http.StatusForbidden)
-		return
-	}
-
-	_, err := h.repo.DeleteProperty(id)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		h.cfg.Logger.Error("Unable to delete a property", "Error", err)
-		http.Error(w, fmt.Sprintf("Error:%v", err), http.StatusConflict)
+		http.Error(w, "invalid property id format", http.StatusBadRequest)
 		return
 	}
 
-	if err := helper.WriteJSON(w, map[string]any{"message": "Successfully Deleted"}, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
+	_, err = h.svc.Property.Delete(id)
+	if err != nil {
+		h.cfg.Logger.Error("Unable to delete property", "Error", err)
+		http.Error(w, "failed to delete property", http.StatusConflict)
+		return
 	}
 
+	helper.WriteJSON(w, envelope{"message": "Successfully deleted"}, http.StatusOK)
 }
 
 func (h *Handler) PostImage(w http.ResponseWriter, r *http.Request) {
-	userVal := r.Context().Value("userID")
-	roleVal := r.Context().Value("role")
-
-	if userVal == nil || roleVal == nil {
-		h.cfg.Logger.Error("Missing user or role in context")
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid role type in context")
-		http.Error(w, "invalid role type", http.StatusInternalServerError)
-		return
-	}
-
-	if role != "admin" {
-		h.cfg.Logger.Error("Forbidden: insufficient permission", "role", role)
-		http.Error(w, "forbidden: only admin can add images", http.StatusForbidden)
-		return
-	}
-
-	propertyIDParam := r.PathValue("id")
-	propertyID, err := uuid.Parse(propertyIDParam)
+	propertyID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "invalid property id", http.StatusBadRequest)
 		return
@@ -220,109 +105,54 @@ func (h *Handler) PostImage(w http.ResponseWriter, r *http.Request) {
 
 	var req models.AddImagesRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.cfg.Logger.Error("Invalid JSON body", "error", err)
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
 
 	if len(req.Images) == 0 {
-		h.cfg.Logger.Error("No images provided")
 		http.Error(w, "no images provided", http.StatusBadRequest)
 		return
 	}
 
 	req.PropertyID = propertyID.String()
 
-	if err := h.repo.PostPropertyImages(req); err != nil {
+	if err := h.svc.Property.AddImages(req); err != nil {
 		h.cfg.Logger.Error("Failed to add property images", "error", err)
 		http.Error(w, "failed to add images", http.StatusInternalServerError)
 		return
 	}
 
-	if err := helper.WriteJSON(w, map[string]any{"message": "Successfully image added"}, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
-
+	helper.WriteJSON(w, envelope{"message": "Successfully added images"}, http.StatusCreated)
 }
 
 func (h *Handler) DeletePropertyImage(w http.ResponseWriter, r *http.Request) {
-	userVal := r.Context().Value("userID")
-	roleVal := r.Context().Value("role")
-
-	if userVal == nil || roleVal == nil {
-		h.cfg.Logger.Error("Missing user or role in context")
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid role type in context")
-		http.Error(w, "invalid role type", http.StatusInternalServerError)
-		return
-	}
-
-	if role != "admin" {
-		h.cfg.Logger.Error("Forbidden: insufficient permission", "role", role)
-		http.Error(w, "forbidden: only admin can delete images", http.StatusForbidden)
-		return
-	}
-
-	imageIDParam := r.PathValue("id")
-
-	imageID, err := uuid.Parse(imageIDParam)
+	imageID, err := uuid.Parse(r.PathValue("imageID"))
 	if err != nil {
 		http.Error(w, "invalid image id", http.StatusBadRequest)
 		return
 	}
 
-	err = h.repo.DeletePropertyImage(imageID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "image not found", http.StatusNotFound)
-			return
-		}
-
+	if err := h.svc.Storage.DeleteImageWithCleanup(imageID); err != nil {
 		h.cfg.Logger.Error("Failed to delete property image", "error", err)
 		http.Error(w, "failed to delete image", http.StatusInternalServerError)
 		return
 	}
 
-	if err := helper.WriteJSON(w, map[string]any{"message": "Successfully image deleted"}, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
+	helper.WriteJSON(w, envelope{"message": "Successfully deleted image"}, http.StatusOK)
 }
 
 func (h *Handler) GetAmenities(w http.ResponseWriter, r *http.Request) {
-	amenities, err := h.repo.GetAllAmenities()
+	amenities, err := h.svc.Property.GetAllAmenities()
 	if err != nil {
 		h.cfg.Logger.Error("Failed to get amenities", "error", err)
 		http.Error(w, "failed to fetch amenities", http.StatusInternalServerError)
 		return
 	}
 
-	if err := helper.WriteJSON(w, amenities, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
+	helper.WriteJSON(w, amenities, http.StatusOK)
 }
 
 func (h *Handler) AddAmenity(w http.ResponseWriter, r *http.Request) {
-	roleVal := r.Context().Value("role")
-
-	if roleVal == nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	role, ok := roleVal.(string)
-	if !ok || role != "admin" {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-
 	var req models.AddAmenityRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
@@ -334,78 +164,57 @@ func (h *Handler) AddAmenity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newAmenity, err := h.repo.AddAmenity(req.Name)
+	amenity, err := h.svc.Property.AddAmenity(req.Name)
 	if err != nil {
 		h.cfg.Logger.Error("Failed to add amenity", "error", err)
 		http.Error(w, "failed to add amenity", http.StatusInternalServerError)
 		return
 	}
 
-	if err := helper.WriteJSON(w, newAmenity, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
+	helper.WriteJSON(w, amenity, http.StatusCreated)
 }
 
 func (h *Handler) SearchAvailability(w http.ResponseWriter, r *http.Request) {
+	propertyID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid property id format", http.StatusBadRequest)
+		return
+	}
+
 	q := r.URL.Query()
+	startDate := q.Get("start_date")
+	if startDate == "" {
+		startDate = q.Get("startDate")
+	}
+	endDate := q.Get("end_date")
+	if endDate == "" {
+		endDate = q.Get("endDate")
+	}
 
-	location := q.Get("location")
-	start_date := q.Get("startDate")
-	end_date := q.Get("endDate")
-
-	if start_date == "" || end_date == "" {
-		h.cfg.Logger.Error("start date and end date are required")
+	if startDate == "" || endDate == "" {
 		http.Error(w, "start date and end date are required", http.StatusBadRequest)
 		return
 	}
 
-	searchParams := models.SearchPropertyParams{
-		Location:  location,
-		StartDate: start_date,
-		EndDate:   end_date,
-	}
-
-	data, err := h.repo.SearchAvailability(searchParams)
-
+	available, err := h.svc.Property.CheckAvailability(propertyID, startDate, endDate)
 	if err != nil {
 		h.cfg.Logger.Error("Failed to search properties", "error", err)
-		http.Error(w, "failed to search properties", http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		switch {
+		case strings.Contains(err.Error(), "invalid"), strings.Contains(err.Error(), "end date must be after start date"):
+			status = http.StatusBadRequest
+		case strings.Contains(err.Error(), "property not found"):
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 
-	if err := helper.WriteJSON(w, data, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
-
+	helper.WriteJSON(w, envelope{"available": available}, http.StatusOK)
 }
 
 func (h *Handler) PostPropertyAmenities(w http.ResponseWriter, r *http.Request) {
-	userVal := r.Context().Value("userID")
-	roleVal := r.Context().Value("role")
-
-	if userVal == nil || roleVal == nil {
-		h.cfg.Logger.Error("Missing user or role in context")
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		h.cfg.Logger.Error("Invalid role type in context")
-		http.Error(w, "invalid role type", http.StatusInternalServerError)
-		return
-	}
-
-	if role != "admin" {
-		h.cfg.Logger.Error("Forbidden: insufficient permission", "role", role)
-		http.Error(w, "forbidden: only admin can add amenities", http.StatusForbidden)
-		return
-	}
-
-	propertyIDParam := r.PathValue("propertyID")
-	propertyID, err := uuid.Parse(propertyIDParam)
+	propertyID, err := uuid.Parse(r.PathValue("propertyID"))
 	if err != nil {
 		http.Error(w, "invalid property id", http.StatusBadRequest)
 		return
@@ -413,18 +222,15 @@ func (h *Handler) PostPropertyAmenities(w http.ResponseWriter, r *http.Request) 
 
 	var req models.AddAmenitiesRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.cfg.Logger.Error("Invalid JSON body", "error", err)
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
 
 	if len(req.AmenityID) == 0 {
-		h.cfg.Logger.Error("No amenities provided")
 		http.Error(w, "no amenities provided", http.StatusBadRequest)
 		return
 	}
 
-	// Convert to the repository model format
 	amenities := make([]models.PostAmenity, len(req.AmenityID))
 	for i, amenityID := range req.AmenityID {
 		amenities[i] = models.PostAmenity{
@@ -433,14 +239,11 @@ func (h *Handler) PostPropertyAmenities(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	if err := h.repo.PostPropertyAmenity(amenities); err != nil {
+	if err := h.svc.Property.AddPropertyAmenities(amenities); err != nil {
 		h.cfg.Logger.Error("Failed to add property amenities", "error", err)
 		http.Error(w, "failed to add amenities", http.StatusInternalServerError)
 		return
 	}
 
-	if err := helper.WriteJSON(w, map[string]any{"message": "Successfully added amenities"}, http.StatusCreated); err != nil {
-		h.cfg.Logger.Error("Failed to generate a response", "Error", err)
-		http.Error(w, "Failed to generate a response", http.StatusInternalServerError)
-	}
+	helper.WriteJSON(w, envelope{"message": "Successfully added amenities"}, http.StatusCreated)
 }

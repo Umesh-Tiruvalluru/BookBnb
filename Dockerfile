@@ -3,18 +3,24 @@ FROM golang:1.24-bookworm AS builder
 WORKDIR /build
 
 COPY go.mod go.sum ./
+COPY vendor/ ./vendor/
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
 
-RUN go mod download
+RUN CGO_ENABLED=0 go build -mod=vendor -o cozystay ./cmd/api
 
-COPY . .
+FROM alpine:3.21 AS production
 
-RUN CGO_ENABLED=0 go build -o cozystay ./cmd/api
+# CA certificates for HTTPS calls (Stripe, Cloudinary, Resend)
+RUN apk add --no-cache ca-certificates
 
-FROM scratch AS production
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
 WORKDIR /prod
 
 COPY --from=builder /build/cozystay ./
+
+USER appuser
 
 EXPOSE 4000
 

@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TODO: Handle Null value when no images are provided
 func (repo *Repository) GetAllProperties() ([]models.GetProperty, error) {
 	query := `
 		SELECT
@@ -28,7 +27,9 @@ func (repo *Repository) GetAllProperties() ([]models.GetProperty, error) {
 				WHERE pi.property_id = p.id
 				ORDER BY pi.display_order ASC
 				LIMIT 1
-			) AS thumbnail_url
+			) AS thumbnail_url,
+			COALESCE((SELECT AVG(r.rating)::NUMERIC(3,2) FROM reviews r WHERE r.property_id = p.id), 0) AS average_rating,
+			COALESCE((SELECT COUNT(*) FROM reviews r WHERE r.property_id = p.id), 0) AS total_reviews
 		FROM properties p
 		ORDER BY p.created_at DESC;
 	`
@@ -54,6 +55,8 @@ func (repo *Repository) GetAllProperties() ([]models.GetProperty, error) {
 			&property.MaxGuests,
 			&property.CreatedAt,
 			&property.ThumbnailURL,
+			&property.AverageRating,
+			&property.TotalReviews,
 		)
 
 		if err != nil {
@@ -286,6 +289,36 @@ func (repo *Repository) PostPropertyImages(data models.AddImagesRequest) error {
 	return nil
 }
 
+func (repo *Repository) CreatePropertyImage(propertyID uuid.UUID, imageURL, caption, cloudinaryPublicID string, displayOrder int) (uuid.UUID, error) {
+	query := `
+		INSERT INTO property_images (property_id, image_url, caption, display_order, cloudinary_public_id)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id;
+	`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var id uuid.UUID
+	err := repo.db.QueryRowContext(ctx, query, propertyID, imageURL, caption, displayOrder, cloudinaryPublicID).Scan(&id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	return id, nil
+}
+
+func (repo *Repository) GetImageCloudinaryID(imageID uuid.UUID) (string, error) {
+	query := `SELECT COALESCE(cloudinary_public_id, '') FROM property_images WHERE id = $1;`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var publicID string
+	err := repo.db.QueryRowContext(ctx, query, imageID).Scan(&publicID)
+	return publicID, err
+}
+
 func (repo *Repository) DeletePropertyImage(imageID uuid.UUID) error {
 	query := `
 		DELETE FROM property_images
@@ -383,16 +416,18 @@ func (repo *Repository) SearchAvailability(searchParams models.SearchPropertyPar
 				WHERE pi.property_id = p.id
 				ORDER BY pi.display_order ASC
 				LIMIT 1
-			) AS thumbnail_url
+			) AS thumbnail_url,
+			COALESCE((SELECT AVG(r.rating)::NUMERIC(3,2) FROM reviews r WHERE r.property_id = p.id), 0) AS average_rating,
+			COALESCE((SELECT COUNT(*) FROM reviews r WHERE r.property_id = p.id), 0) AS total_reviews
 		FROM properties p
-		WHERE LOWER(p.location) LIKE LOWER($1)
+		WHERE ($1 = '' OR LOWER(p.location) LIKE LOWER('%' || $1 || '%'))
 		AND NOT EXISTS (
 				SELECT 1 FROM bookings b
 				WHERE b.property_id = p.id
-				AND daterange(b.start_date, b.end_date, '[]')
-					&& daterange($2, $3, '[]')
+				AND b.status IN ('booked', 'pending')
+				AND daterange(b.start_date, b.end_date, '[)')
+					&& daterange($2, $3, '[)')
 		);
-
 	`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -411,6 +446,7 @@ func (repo *Repository) SearchAvailability(searchParams models.SearchPropertyPar
 		if err := rows.Scan(
 			&p.ID, &p.Title,
 			&p.Location, &p.PricePerNight, &p.MaxGuests, &p.CreatedAt, &p.ThumbnailURL,
+			&p.AverageRating, &p.TotalReviews,
 		); err != nil {
 			return props, err
 		}
@@ -420,12 +456,26 @@ func (repo *Repository) SearchAvailability(searchParams models.SearchPropertyPar
 	return props, nil
 }
 
+func (repo *Repository) GetPropertyOwnerEmail(propertyID uuid.UUID) (email, firstName, propertyTitle string, err error) {
+	query := `
+		SELECT u.email, u.first_name, p.title
+		FROM properties p
+		JOIN users u ON u.id = p.user_id
+		WHERE p.id = $1;
+	`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	err = repo.db.QueryRowContext(ctx, query, propertyID).Scan(&email, &firstName, &propertyTitle)
+	return
+}
+
 func (repo *Repository) PostPropertyAmenity(amenities []models.PostAmenity) error {
 	if len(amenities) == 0 {
 		return nil
 	}
 
-	// Build the query with multiple value placeholders
 	valueStrings := make([]string, 0, len(amenities))
 	valueArgs := make([]interface{}, 0, len(amenities)*2)
 

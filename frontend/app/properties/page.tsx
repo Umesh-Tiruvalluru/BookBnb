@@ -1,25 +1,65 @@
 "use client";
 
 import type React from "react";
-
 import Link from "next/link";
-import { useState, useEffect } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState, useEffect, useMemo } from "react";
 import { propertiesApi, type Property } from "@/lib/api-client";
 import Image from "next/image";
-import { Sparkles, MapPin } from "lucide-react";
+import { MapPin, Star, Users, ArrowRight } from "lucide-react";
+
+function PropertyCard({ property }: { property: Property }) {
+  return (
+    <Link href={`/properties/${property.id}`} className="group block">
+      <div className="overflow-hidden">
+        <div className="relative w-full h-56 bg-[#ebebeb] overflow-hidden">
+          {property.thumbnail_url?.Valid ? (
+            <Image
+              src={property.thumbnail_url.String}
+              alt={property.title}
+              fill
+              className="object-cover group-hover:scale-105 transition-transform duration-500"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-[#060606]/30 text-sm">
+              No Image
+            </div>
+          )}
+        </div>
+        <div className="py-4 space-y-2">
+          <div className="flex items-start justify-between">
+            <h3 className="font-heading text-lg font-semibold line-clamp-1">{property.title}</h3>
+            <span className="text-sm font-semibold whitespace-nowrap ml-3">
+              ${property.price_per_night}<span className="text-[#060606]/40 font-normal">/night</span>
+            </span>
+          </div>
+          <p className="text-sm text-[#060606]/50 flex items-center gap-1">
+            <MapPin className="h-3.5 w-3.5" /> {property.location}
+          </p>
+          <div className="flex items-center gap-4 text-sm text-[#060606]/50">
+            <span className="flex items-center gap-1">
+              <Users className="h-3.5 w-3.5" /> {property.max_guests} guests
+            </span>
+            {property.total_reviews > 0 && (
+              <span className="flex items-center gap-1">
+                <Star className="h-3.5 w-3.5 fill-yellow-400 text-yellow-400" />
+                {property.average_rating.toFixed(1)}
+                <span>({property.total_reviews})</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 text-xs uppercase tracking-[0.1em] font-medium text-[#25be5f] pt-1 group-hover:gap-2 transition-all">
+            View Details <ArrowRight className="h-3 w-3" />
+          </div>
+        </div>
+      </div>
+    </Link>
+  );
+}
 
 export default function PropertiesPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [filters, setFilters] = useState({
-    location: "",
-    start_date: "",
-    end_date: "",
-    max_guests: "",
-  });
+  const [filters, setFilters] = useState({ location: "", max_guests: "" });
 
   useEffect(() => {
     loadProperties();
@@ -30,8 +70,7 @@ export default function PropertiesPage() {
     try {
       const response = await propertiesApi.getAll();
       setProperties(response.data || []);
-    } catch (error) {
-      console.error("Failed to load properties:", error);
+    } catch {
     } finally {
       setIsLoading(false);
     }
@@ -42,124 +81,80 @@ export default function PropertiesPage() {
     setFilters((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    loadProperties();
-  };
+  const filtered = useMemo(() => {
+    return properties.filter((p) => {
+      if (filters.location && !p.location.toLowerCase().includes(filters.location.toLowerCase())) return false;
+      if (filters.max_guests && p.max_guests < parseInt(filters.max_guests)) return false;
+      return true;
+    });
+  }, [properties, filters]);
+
+  const clearFilters = () => setFilters({ location: "", max_guests: "" });
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-10 rounded-2xl p-8 bg-gradient-to-br from-primary/5 to-primary/10 border border-primary/10">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="p-2 rounded-lg bg-primary/10">
-              <Sparkles className="h-6 w-6 text-primary" />
-            </div>
-            <h1 className="font-heading text-3xl md:text-4xl font-bold bg-gradient-to-r from-foreground to-foreground/70 bg-clip-text text-transparent">
-              Discover Your Perfect Stay
-            </h1>
-          </div>
-          <p className="text-base md:text-lg text-muted-foreground">
-            Explore our curated collection of unique properties worldwide
+    <div>
+      <div className="relative overflow-hidden">
+        <img
+          src="https://images.unsplash.com/photo-1613490493576-7fde63acd811?q=80&w=2071&auto=format&fit=crop"
+          alt="Luxury property"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-[#060606]/60" />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
+          <p className="section-label !text-white/50 mb-3">Our Properties</p>
+          <h1 className="font-heading text-4xl md:text-5xl text-white">
+            Discover Your Perfect Stay
+          </h1>
+          <p className="text-white/50 mt-3 max-w-xl">
+            Explore our curated collection of unique properties worldwide.
           </p>
         </div>
+      </div>
 
-        <Card className="mb-8">
-          <CardHeader>
-            <CardTitle>Search Properties</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSearch} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <Input
-                  placeholder="Location"
-                  name="location"
-                  value={filters.location}
-                  onChange={handleFilterChange}
-                />
-                <Input
-                  type="date"
-                  name="start_date"
-                  value={filters.start_date}
-                  onChange={handleFilterChange}
-                />
-                <Input
-                  type="date"
-                  name="end_date"
-                  value={filters.end_date}
-                  onChange={handleFilterChange}
-                />
-                <Input
-                  type="number"
-                  placeholder="Max Guests"
-                  name="max_guests"
-                  value={filters.max_guests}
-                  onChange={handleFilterChange}
-                  min="1"
-                />
-              </div>
-              <Button type="submit" className="w-full">
-                Search
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="flex flex-col sm:flex-row gap-4 mb-10 pb-10 border-b border-[#060606]/10">
+          <input
+            placeholder="Location"
+            name="location"
+            value={filters.location}
+            onChange={handleFilterChange}
+            className="input-underline sm:max-w-xs"
+          />
+          <input
+            type="number"
+            placeholder="Min Guests"
+            name="max_guests"
+            value={filters.max_guests}
+            onChange={handleFilterChange}
+            min="1"
+            className="input-underline sm:max-w-xs"
+          />
+          <button className="btn-outlined self-start" onClick={clearFilters}>
+            Clear
+          </button>
+        </div>
 
         {isLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="animate-pulse">
-                <div className="w-full h-48 bg-muted rounded-t-lg" />
-                <div className="border border-t-0 rounded-b-lg p-4 space-y-3">
-                  <div className="h-5 bg-muted rounded w-2/3" />
-                  <div className="h-4 bg-muted rounded w-1/2" />
-                  <div className="h-4 bg-muted rounded w-1/3" />
+                <div className="w-full h-56 bg-[#ebebeb]" />
+                <div className="py-4 space-y-3">
+                  <div className="h-5 bg-[#ebebeb] w-2/3" />
+                  <div className="h-4 bg-[#ebebeb] w-1/2" />
+                  <div className="h-4 bg-[#ebebeb] w-1/3" />
                 </div>
               </div>
             ))}
           </div>
-        ) : properties.length === 0 ? (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">
-              No properties found. Try adjusting your search.
-            </p>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-20">
+            <p className="text-[#060606]/40">No properties found. Try adjusting your filters.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {properties.map((property) => (
-              <Link key={property.id} href={`/properties/${property.id}`}>
-                <Card className="group h-full hover:shadow-lg py-0 transition-shadow cursor-pointer overflow-hidden">
-                  <div className="relative w-full h-48 bg-muted">
-                    {property.thumbnail_url?.Valid ? (
-                      <Image
-                        src={property.thumbnail_url.String}
-                        alt="property-image"
-                        fill
-                        className="object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-muted-foreground">
-                        Property Image
-                      </div>
-                    )}
-                    <div className="absolute bottom-2 left-2 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-lg text-sm font-bold text-primary shadow-lg border-2 border-white/50">
-                      ${property.price_per_night}/night
-                    </div>
-                  </div>
-                  <CardContent className="py-4 space-y-2">
-                    <h3 className="font-semibold text-lg line-clamp-1">
-                      {property.title}
-                    </h3>
-                    <p className="text-sm text-muted-foreground flex items-center gap-1 line-clamp-1">
-                      <MapPin className="h-3.5 w-3.5" /> {property.location}
-                    </p>
-                    <div className="flex items-center justify-between pt-2 border-t">
-                      <span className="text-sm font-medium text-foreground">{property.max_guests} guests</span>
-                      <span className="text-sm font-bold text-primary">${property.price_per_night}/night</span>
-                    </div>
-                  </CardContent>
-                </Card>
-              </Link>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {filtered.map((property) => (
+              <PropertyCard key={property.id} property={property} />
             ))}
           </div>
         )}

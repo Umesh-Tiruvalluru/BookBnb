@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -34,10 +35,14 @@ func CheckPasswordHash(password, hash string) bool {
 }
 
 func CreateToken(id uuid.UUID, role string, jwtSecret string) (string, error) {
+	now := time.Now()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256,
 		jwt.MapClaims{
-			"id":   id,
+			"sub":  id.String(),
 			"role": role,
+			"iat":  now.Unix(),
+			"exp":  now.Add(48 * time.Hour).Unix(),
+			"iss":  "cozystay",
 		},
 	)
 
@@ -62,17 +67,17 @@ func VerifyToken(tokenString string, jwtSecret string) (map[string]any, error) {
 
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok || !token.Valid {
-		return map[string]any{}, errors.New("Invalid token claims")
+		return nil, errors.New("invalid token claims")
 	}
 
-	userID, ok := claims["id"].(string)
+	userID, ok := claims["sub"].(string)
 	if !ok {
-		return map[string]any{}, errors.New("user_id missing in token")
+		return nil, errors.New("sub claim missing in token")
 	}
 
 	role, ok := claims["role"].(string)
 	if !ok {
-		return map[string]any{}, errors.New("role is missing in token")
+		return nil, errors.New("role claim missing in token")
 	}
 
 	data := map[string]any{

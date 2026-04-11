@@ -15,4 +15,19 @@ type Config struct {
 	}
 	Logger    *logger.AppLogger
 	JwtSecret string
+	Email struct {
+		ResendAPIKey string
+		FromAddress  string
+	}
+	Cloudinary struct {
+		CloudName string
+		APIKey    string
+		APISecret string
+	}
+	Stripe struct {
+		SecretKey     string
+		WebhookSecret string
+		SuccessURL    string
+		CancelURL     string
+	}
 }

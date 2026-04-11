@@ -1,17 +1,11 @@
 import type React from "react";
 import type { Metadata } from "next";
-import { Figtree, Montserrat } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import { Navbar } from "@/components/navbar";
-
-const figtree = Figtree({ subsets: ["latin"], display: "swap" });
-const montserrat = Montserrat({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-heading",
-});
+import { Footer } from "@/components/footer";
+import { Toaster } from "@/components/ui/sonner-toaster";
 
 export const metadata: Metadata = {
   title: "CozyStay — Find extraordinary stays",
@@ -26,18 +20,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <head>
-        <link
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined"
-          rel="stylesheet"
-        />
-      </head>
-      <body
-        className={`${figtree.className} ${montserrat.variable} antialiased`}
-      >
+      <body className="antialiased">
         <AuthProvider>
           <Navbar />
-          {children}
+          <main className="min-h-[calc(100vh-4rem)] pt-16">{children}</main>
+          <Footer />
+          <Toaster />
         </AuthProvider>
         <Analytics />
       </body>

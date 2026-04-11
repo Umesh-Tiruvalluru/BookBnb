@@ -6,79 +6,78 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Umesh-Tiruvalluru/BookBnb/internal/contextkey"
 	"github.com/Umesh-Tiruvalluru/BookBnb/internal/helper"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-func RoleMiddleware(next http.Handler) http.Handler {
+func extractBearerToken(r *http.Request) (string, error) {
+	authHeader := r.Header.Get("Authorization")
+
+	if authHeader == "" {
+		return "", http.ErrNoCookie
+	}
+
+	parts := strings.SplitN(authHeader, " ", 2)
+	if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
+		return "", http.ErrNoCookie
+	}
+
+	return parts[1], nil
+}
+
+func Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHeader := r.Header.Get("Authorization")
-
-		if authHeader == "" {
-			http.Error(w, "Missing authorization header", http.StatusUnauthorized)
-			return
-		}
-
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
-			http.Error(w, "Invalid authorization header format", http.StatusUnauthorized)
-			return
-		}
-
-		token, err := helper.VerifyToken(parts[1], cfg.JwtSecret)
+		rawToken, err := extractBearerToken(r)
 		if err != nil {
-			http.Error(w, "Invalid token", http.StatusUnauthorized)
+			http.Error(w, "missing or malformed authorization header", http.StatusUnauthorized)
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), "role", token["role"])
+		claims, err := helper.VerifyToken(rawToken, cfg.JwtSecret)
+		if err != nil {
+			http.Error(w, "invalid or expired token", http.StatusUnauthorized)
+			return
+		}
+
+		ctx := r.Context()
+		ctx = context.WithValue(ctx, contextkey.UserID, claims["userID"])
+		ctx = context.WithValue(ctx, contextkey.UserRole, claims["role"])
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func AuthMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHeader := r.Header.Get("Authorization")
+func RequireRole(roles ...string) func(http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(roles))
+	for _, r := range roles {
+		allowed[r] = true
+	}
 
-		if authHeader == "" {
-			http.Error(w, "Missing authorization header", http.StatusUnauthorized)
-			return
-		}
-
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
-			http.Error(w, "Invalid Authorization header format", http.StatusUnauthorized)
-			return
-		}
-
-		token, err := helper.VerifyToken(parts[1], cfg.JwtSecret)
-		if err != nil {
-			http.Error(w, "Invalid Authorization", http.StatusUnauthorized)
-			return
-		}
-
-		ctx := context.WithValue(r.Context(), "userID", token["userID"])
-
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			role, ok := r.Context().Value(contextkey.UserRole).(string)
+			if !ok || !allowed[role] {
+				http.Error(w, "forbidden: insufficient permissions", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func LoggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
-		// Wrap response writer to capture status code
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 
-		// Process request
 		next.ServeHTTP(ww, r)
 
-		// Log the request
 		duration := time.Since(start)
 
 		userID := "anonymous"
-		if ctxUserID := r.Context().Value("userID"); ctxUserID != nil {
+		if ctxUserID := r.Context().Value(contextkey.UserID); ctxUserID != nil {
 			if id, ok := ctxUserID.(string); ok {
 				userID = id
 			}
